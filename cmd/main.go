@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"os/signal"
 	"strings"
@@ -11,12 +10,13 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"github.com/sh3lwan/jobhunter/internal/observability"
 	"github.com/sh3lwan/jobhunter/internal/server"
 	"github.com/sh3lwan/jobhunter/pkg/utils"
 )
 
 func main() {
-	logger := log.New(os.Stdout, "server: ", log.LstdFlags)
+	logger := observability.Configure(utils.GetEnvOrDefault("SERVICE_NAME", "jobhunter"))
 
 	config, err := loadEnvironmentVariables()
 
@@ -71,7 +71,7 @@ func loadEnvironmentVariables() (*server.Config, error) {
 		JwtSecret:   utils.GetEnvOrDefault("JWT_SECRET", ""),
 
 		ScraperTopic:    utils.GetEnvOrDefault("KAFKA_SCRAPER_TOPIC", "job-scraping-requests"),
-		ScrapePlatforms: splitCSV(utils.GetEnvOrDefault("SCRAPE_PLATFORMS", "greenhouse,ashby,lever,remotive")),
+		ScrapePlatforms: splitCSV(utils.GetEnvOrDefault("SCRAPE_PLATFORMS", "greenhouse,ashby,lever,remotive,relocate-me")),
 		ParserURL:       utils.GetEnvOrDefault("PARSER_URL", "http://localhost:5001"),
 
 		CandidateConstraints: utils.GetEnvOrDefault("CANDIDATE_CONSTRAINTS", ""),

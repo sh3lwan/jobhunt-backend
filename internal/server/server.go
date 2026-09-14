@@ -84,7 +84,6 @@ func NewServer(config *Config, logger *log.Logger) (*Server, error) {
 		consumer.ScrapePlatforms = config.ScrapePlatforms
 	}
 
-
 	// Create services
 	authService := services.NewAuthService(config.JwtSecret, queries)
 
@@ -112,7 +111,7 @@ func NewServer(config *Config, logger *log.Logger) (*Server, error) {
 
 	mux := router.NewRouter(h, authMiddleware)
 
-	handler := middleware.CORS(mux)
+	handler := middleware.RequestLogger(middleware.CORS(mux))
 
 	// Ensure uploads directory exists
 	err = os.MkdirAll("storage/uploads", 0o755)
@@ -130,12 +129,12 @@ func NewServer(config *Config, logger *log.Logger) (*Server, error) {
 	}
 
 	return &Server{
-		config:    config,
-		server:    httpServer,
-		consumer:  consumer,
-		producer:  producer,
-		db:        db,
-		logger:    logger,
+		config:   config,
+		server:   httpServer,
+		consumer: consumer,
+		producer: producer,
+		db:       db,
+		logger:   logger,
 	}, nil
 }
 

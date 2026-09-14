@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"github.com/sh3lwan/jobhunter/internal/models"
+	"github.com/sh3lwan/jobhunter/internal/observability"
 	"github.com/sh3lwan/jobhunter/internal/repository"
 )
 
@@ -64,11 +66,20 @@ func (c *Consumer) Consume() error {
 		}
 
 		keyStr := string(msg.Key)
+		flowID := kafkaHeader(msg, "flow_id")
+		if flowID == "" {
+			flowID = keyStr
+		}
 
 		key, err := strconv.ParseInt(keyStr, 10, 64)
 
 		if err != nil {
-			fmt.Printf("Error converting key to int: %s\n", err)
+			observability.Event(ctx, slog.LevelError, "kafka.message.rejected", "failure", "Kafka result had a non-numeric entity key",
+				"flow_id", flowID,
+				"topic", msg.Topic,
+				"message_key", keyStr,
+				"error", err.Error(),
+			)
 			continue
 		}
 
@@ -76,10 +87,23 @@ func (c *Consumer) Consume() error {
 		err = json.Unmarshal(msg.Value, &body)
 
 		if err != nil {
-			fmt.Printf("Error unmarshalling message: %s\n", err)
+			observability.Event(ctx, slog.LevelError, "kafka.message.rejected", "failure", "Kafka result payload was invalid",
+				"flow_id", flowID,
+				"entity_id", key,
+				"topic", msg.Topic,
+				"error", err.Error(),
+			)
 			c.handleDLQ(ctx, msg, fmt.Errorf("Error decoding message: %s", err))
-			c.Reader.CommitMessages(ctx, msg)
+			_ = c.Reader.CommitMessages(ctx, msg)
+			continue
 		}
+
+		observability.Event(ctx, slog.LevelInfo, "kafka.message.received", "received", "Kafka result received",
+			"flow_id", flowID,
+			"entity_id", key,
+			"job_type", body.Type,
+			"topic", msg.Topic,
+		)
 
 		// Process with bounded retries per round; a round that fails while
 		// the database is unreachable does not count — the consumer pauses
@@ -91,9 +115,16 @@ func (c *Consumer) Consume() error {
 			lastErr = nil
 			for attempt := 1; attempt <= maxAttempts; attempt++ {
 				log.Printf("Processing message with key %d (attempt %d/%d)\n", key, attempt, maxAttempts)
-				if err := c.processMessage(ctx, key, body, msg.Value); err != nil {
+				if err := c.processMessage(ctx, key, flowID, body, msg.Value); err != nil {
 					lastErr = err
-					fmt.Printf("Error processing message (attempt %d/%d): %s\n", attempt, maxAttempts, err)
+					observability.Event(ctx, slog.LevelWarn, "kafka.message.retrying", "retry", "Kafka result processing will retry",
+						"flow_id", flowID,
+						"entity_id", key,
+						"job_type", body.Type,
+						"attempt", attempt,
+						"max_attempts", maxAttempts,
+						"error", err.Error(),
+					)
 					// exponential-ish backoff: 1s, 2s, 4s, 8s, 16s
 					time.Sleep(time.Second << (attempt - 1))
 					continue
@@ -126,6 +157,18 @@ func (c *Consumer) Consume() error {
 				fmt.Printf("dlq failed; not committing offset: %v\n", err)
 				continue
 			}
+			observability.Event(ctx, slog.LevelError, "kafka.message.dead_lettered", "failure", "Kafka result moved to dead letter handling",
+				"flow_id", flowID,
+				"entity_id", key,
+				"job_type", body.Type,
+				"error", lastErr.Error(),
+			)
+		} else {
+			observability.Event(ctx, slog.LevelInfo, "kafka.message.processed", "success", "Kafka result processed",
+				"flow_id", flowID,
+				"entity_id", key,
+				"job_type", body.Type,
+			)
 		}
 
 		// Mark message as handled (success or DLQ’d)
@@ -143,7 +186,13 @@ func (c *Consumer) handleDLQ(ctx context.Context, msg kafka.Message, err error) 
 	return nil
 }
 
-func (c *Consumer) processMessage(ctx context.Context, key int64, body models.EmbeddingResponse, rawValue []byte) error {
+func (c *Consumer) processMessage(ctx context.Context, key int64, flowID string, body models.EmbeddingResponse, rawValue []byte) error {
+	observability.Event(ctx, slog.LevelInfo, "embedding.persistence.started", "processing", "Embedding persistence started",
+		"flow_id", flowID,
+		"entity_id", key,
+		"job_type", body.Type,
+	)
+
 	tx, err := c.Pool.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.ReadCommitted, // sane default; tweak if needed
 		AccessMode: pgx.ReadWrite,
@@ -242,7 +291,7 @@ func (c *Consumer) processMessage(ctx context.Context, key int64, body models.Em
 	}
 
 	if analyzedCV != nil {
-		c.dispatchScrapeForCV(key, analyzedCV)
+		c.dispatchScrapeForCV(key, flowID, analyzedCV)
 	}
 
 	// Materialize match scores for any new cv/job embedding pairs. Idempotent:
@@ -253,7 +302,11 @@ func (c *Consumer) processMessage(ctx context.Context, key int64, body models.Em
 		log.Printf("Computed %d new cv-job match pairs", count)
 	}
 
-	log.Printf("Successfully processed message with key %d", key)
+	observability.Event(ctx, slog.LevelInfo, "embedding.persistence.completed", "success", "Embedding persisted and matches materialized",
+		"flow_id", flowID,
+		"entity_id", key,
+		"job_type", body.Type,
+	)
 
 	return nil
 }
@@ -292,7 +345,7 @@ func stripEmbeddingFields(rawValue []byte) ([]byte, map[string]any) {
 // dispatchScrapeForCV enqueues scraping requests based on what the CV
 // contains: search keywords chosen by the parser when available, otherwise
 // the top technologies/skills.
-func (c *Consumer) dispatchScrapeForCV(cvID int64, cvFields map[string]any) {
+func (c *Consumer) dispatchScrapeForCV(cvID int64, parentFlowID string, cvFields map[string]any) {
 	if c.ScrapeProducer == nil || len(c.ScrapePlatforms) == 0 || cvFields == nil {
 		return
 	}
@@ -314,10 +367,14 @@ func (c *Consumer) dispatchScrapeForCV(cvID int64, cvFields map[string]any) {
 	}
 
 	for _, platform := range c.ScrapePlatforms {
+		taskID := uuid.New().String()
 		request := map[string]any{
-			"taskId":   uuid.New().String(),
+			"taskId":   taskID,
 			"platform": platform,
 			"skills":   keywords,
+		}
+		if parentFlowID != "" {
+			request["parentFlowId"] = parentFlowID
 		}
 
 		if location != "" {
@@ -340,13 +397,28 @@ func (c *Consumer) dispatchScrapeForCV(cvID int64, cvFields map[string]any) {
 			continue
 		}
 
-		if err := c.ScrapeProducer.Send([]byte(request["taskId"].(string)), payload); err != nil {
+		if err := c.ScrapeProducer.Send([]byte(taskID), payload); err != nil {
 			log.Printf("Error dispatching %s scrape for CV %d: %s", platform, cvID, err)
 			continue
 		}
 
-		log.Printf("Dispatched %s scrape for CV %d with keywords %v", platform, cvID, keywords)
+		observability.Event(context.Background(), slog.LevelInfo, "scraper.request.dispatched", "queued", "CV analysis dispatched a scrape flow",
+			"flow_id", taskID,
+			"parent_flow_id", parentFlowID,
+			"entity_id", cvID,
+			"platform", platform,
+			"skill_count", len(keywords),
+		)
 	}
+}
+
+func kafkaHeader(message kafka.Message, key string) string {
+	for _, header := range message.Headers {
+		if header.Key == key {
+			return string(header.Value)
+		}
+	}
+	return ""
 }
 
 // extractSearchKeywords picks the terms to crawl with, preferring the

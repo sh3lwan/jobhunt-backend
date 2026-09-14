@@ -9,13 +9,23 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/sh3lwan/jobhunter/internal/models"
 )
 
-const (
-	parseURL = "http://localhost:5001/api/v1/"
-)
+// parseURL is derived from PARSER_URL (the same base the rerank service uses)
+// so a deployed API talks to the parser service on its own network instead of
+// a localhost that only exists in local development.
+var parseURL = parserBaseURL() + "/api/v1/"
+
+func parserBaseURL() string {
+	base := os.Getenv("PARSER_URL")
+	if base == "" {
+		return "http://localhost:5001"
+	}
+	return strings.TrimRight(base, "/")
+}
 
 type Parser struct {
 	FilePath string

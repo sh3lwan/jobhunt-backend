@@ -302,10 +302,10 @@ func (h *Handler) TriggerScrape(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	validPlatforms := map[string]bool{"greenhouse": true, "ashby": true, "lever": true, "remotive": true, "linkedin": true}
+	validPlatforms := map[string]bool{"greenhouse": true, "ashby": true, "lever": true, "remotive": true, "relocate-me": true, "linkedin": true}
 
 	if !validPlatforms[req.Platform] {
-		utils.RespondJSON(w, http.StatusBadRequest, map[string]string{"error": "platform must be one of: greenhouse, ashby, lever, remotive, linkedin"})
+		utils.RespondJSON(w, http.StatusBadRequest, map[string]string{"error": "platform must be one of: greenhouse, ashby, lever, remotive, relocate-me, linkedin"})
 		return
 	}
 
