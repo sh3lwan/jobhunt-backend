@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -160,10 +159,8 @@ func (s *CVService) Analyze(cv *repository.CvAnalysis) error {
 		},
 	})
 
-	// CV_ANALYSIS_MODE=http posts the same envelope straight to the parser
-	// service instead of queueing it. Deployments without a broker (the VPS)
-	// need this; local development keeps the Kafka path.
-	if strings.EqualFold(os.Getenv("CV_ANALYSIS_MODE"), "http") {
+	// Without a broker, post the same envelope straight to the parser service.
+	if httpDispatch() {
 		return s.postAnalysis(value)
 	}
 
