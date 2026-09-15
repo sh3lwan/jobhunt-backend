@@ -1,9 +1,13 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -156,7 +160,36 @@ func (s *CVService) Analyze(cv *repository.CvAnalysis) error {
 		},
 	})
 
+	// CV_ANALYSIS_MODE=http posts the same envelope straight to the parser
+	// service instead of queueing it. Deployments without a broker (the VPS)
+	// need this; local development keeps the Kafka path.
+	if strings.EqualFold(os.Getenv("CV_ANALYSIS_MODE"), "http") {
+		return s.postAnalysis(value)
+	}
+
 	return s.producer.Send(key, value)
+}
+
+// postAnalysis hands the analysis envelope to the parser, which answers 202 and
+// finishes the work in the background — the same fire-and-forget contract the
+// queue provided.
+func (s *CVService) postAnalysis(payload []byte) error {
+	client := &http.Client{Timeout: 30 * time.Second}
+
+	resp, err := client.Post(parseURL+"jobs/cv", "application/json", bytes.NewReader(payload))
+
+	if err != nil {
+		return fmt.Errorf("failed to dispatch CV analysis to parser: %w", err)
+	}
+
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
+		return fmt.Errorf("parser rejected CV analysis (status %d): %s", resp.StatusCode, body)
+	}
+
+	return nil
 }
 
 func (s *CVService) FetchJobs(skills []string) {
