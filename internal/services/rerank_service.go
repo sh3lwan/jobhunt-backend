@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -22,6 +22,7 @@ type RerankService struct {
 	queries     *repository.Queries
 	parserURL   string
 	constraints string
+	home        homePolicy
 	client      *http.Client
 }
 
@@ -33,11 +34,14 @@ type rerankAssessment struct {
 	Explanation  string   `json:"explanation"`
 }
 
-func NewRerankService(queries *repository.Queries, parserURL string, candidateConstraints string) *RerankService {
+// NewRerankService wires the reranker. homeRegions is the raw
+// CANDIDATE_HOME_REGIONS value (see newHomePolicy).
+func NewRerankService(queries *repository.Queries, parserURL string, candidateConstraints string, homeRegions string) *RerankService {
 	return &RerankService{
 		queries:     queries,
 		parserURL:   parserURL,
 		constraints: candidateConstraints,
+		home:        newHomePolicy(homeRegions),
 		// One LLM call per request; local inference can take tens of seconds,
 		// and the first call after idle also pays model-load time.
 		client: &http.Client{Timeout: 300 * time.Second},
@@ -117,9 +121,12 @@ func (s *RerankService) RerankPending(ctx context.Context, limit int32) (int, er
 	return done, nil
 }
 
-// candidateLocalRe matches locations local to the candidate: an "in-country"
-// posting pinned to where they already live needs no visa and stays eligible.
-var candidateLocalRe = regexp.MustCompile(`(?i)\b(egypt|cairo)\b`)
+// isHomeScoped reports whether the posting's restriction is scoped to one of
+// the candidate's home regions (CANDIDATE_HOME_REGIONS): they need no visa
+// there, so it stays eligible.
+func (s *RerankService) isHomeScoped(match repository.GetMatchesNeedingRerankRow) bool {
+	return s.home.isLocal(match.GeoRestriction.String, match.Location.String, match.GeoDetail.String)
+}
 
 // geoIneligibility enforces the eligibility gate deterministically from the
 // scrape-time geo flags, instead of trusting the local LLM to apply its
@@ -127,7 +134,7 @@ var candidateLocalRe = regexp.MustCompile(`(?i)\b(egypt|cairo)\b`)
 // the candidate has told us restricted postings are a problem for them):
 //   - restriction detected + sponsorship explicitly refused -> cap 25
 //   - restriction detected + sponsorship not mentioned      -> cap 45
-//   - sponsorship offered, open scope, or local in-country  -> eligible
+//   - sponsorship offered, open scope, or home-region scope -> eligible
 func (s *RerankService) geoIneligibility(match repository.GetMatchesNeedingRerankRow) (capScore int, note string, blocked bool) {
 	if s.constraints == "" || !match.GeoRestriction.Valid || match.GeoRestriction.String == "" {
 		return 0, "", false
@@ -135,7 +142,7 @@ func (s *RerankService) geoIneligibility(match repository.GetMatchesNeedingReran
 	if match.GeoSponsorship.Valid && match.GeoSponsorship.Bool {
 		return 0, "", false
 	}
-	if match.GeoRestriction.String == "in-country" && candidateLocalRe.MatchString(match.Location.String) {
+	if s.isHomeScoped(match) {
 		return 0, "", false
 	}
 
@@ -144,6 +151,26 @@ func (s *RerankService) geoIneligibility(match repository.GetMatchesNeedingReran
 		capScore, note = 25, "location-restricted posting ("+match.GeoRestriction.String+") that explicitly refuses visa sponsorship"
 	}
 	return capScore, note, true
+}
+
+// rerankGeoContext returns the restriction label and candidate constraints to
+// send to the parser. The rerank prompt routes any detected restriction
+// without sponsorship into its BLOCKED branch (score <= 25), so a posting
+// scoped to a home region must not carry its raw label: the label is cleared
+// and the constraints say why the location is fine.
+func (s *RerankService) rerankGeoContext(match repository.GetMatchesNeedingRerankRow) (restriction string, constraints string) {
+	restriction, constraints = match.GeoRestriction.String, s.constraints
+
+	if !s.isHomeScoped(match) {
+		return restriction, constraints
+	}
+
+	note := fmt.Sprintf(
+		"ELIGIBILITY NOTE: this posting's location scope (%s) is within the candidate's declared home regions (%s), so it is location-eligible. Do not apply the BLOCKED branch for location; judge any remaining location details (on-site city, time-zone overlap) from the posting text.",
+		restriction, strings.Join(s.home.regions, ", "),
+	)
+
+	return "", strings.TrimSpace(constraints + "\n" + note)
 }
 
 func (s *RerankService) rerankOne(ctx context.Context, match repository.GetMatchesNeedingRerankRow) (*rerankAssessment, error) {
@@ -156,11 +183,13 @@ func (s *RerankService) rerankOne(ctx context.Context, match repository.GetMatch
 		}
 	}
 
+	geoRestriction, constraints := s.rerankGeoContext(match)
+
 	payload, err := json.Marshal(map[string]any{
 		"cv_canonical":          match.CvCanonical.String,
 		"cv_skills":             match.CvSkills.String,
-		"candidate_constraints": s.constraints,
-		"geo_restriction":       match.GeoRestriction.String,
+		"candidate_constraints": constraints,
+		"geo_restriction":       geoRestriction,
 		"geo_sponsorship":       geoSponsorship,
 		"job": map[string]any{
 			"title":       match.Title.String,

@@ -531,6 +531,7 @@ SELECT
   j.description,
   j.geo_restriction,
   j.geo_sponsorship,
+  j.geo_detail,
   c.canonical_text AS cv_canonical,
   c.skills_text    AS cv_skills
 FROM cv_job_matches AS m
@@ -553,6 +554,7 @@ type GetMatchesNeedingRerankRow struct {
 	Description    pgtype.Text
 	GeoRestriction pgtype.Text
 	GeoSponsorship pgtype.Bool
+	GeoDetail      pgtype.Text
 	CvCanonical    pgtype.Text
 	CvSkills       pgtype.Text
 }
@@ -580,6 +582,7 @@ func (q *Queries) GetMatchesNeedingRerank(ctx context.Context, limit int32) ([]G
 			&i.Description,
 			&i.GeoRestriction,
 			&i.GeoSponsorship,
+			&i.GeoDetail,
 			&i.CvCanonical,
 			&i.CvSkills,
 		); err != nil {

@@ -187,6 +187,7 @@ SELECT
   j.description,
   j.geo_restriction,
   j.geo_sponsorship,
+  j.geo_detail,
   c.canonical_text AS cv_canonical,
   c.skills_text    AS cv_skills
 FROM cv_job_matches AS m

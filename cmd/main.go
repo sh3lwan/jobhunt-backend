@@ -75,6 +75,8 @@ func loadEnvironmentVariables() (*server.Config, error) {
 		ParserURL:       utils.GetEnvOrDefault("PARSER_URL", "http://localhost:5001"),
 
 		CandidateConstraints: utils.GetEnvOrDefault("CANDIDATE_CONSTRAINTS", ""),
+		// Empty falls back to the built-in default ("egypt,brazil").
+		CandidateHomeRegions: utils.GetEnvOrDefault("CANDIDATE_HOME_REGIONS", ""),
 
 		GoogleClientID:     utils.GetEnvOrDefault("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret: utils.GetEnvOrDefault("GOOGLE_CLIENT_SECRET", ""),

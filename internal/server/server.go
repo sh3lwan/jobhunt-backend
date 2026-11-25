@@ -41,6 +41,12 @@ type Config struct {
 	// country-restricted roles"). Empty = eligibility treated as unknown.
 	CandidateConstraints string
 
+	// CandidateHomeRegions lists the regions the candidate can work in
+	// without sponsorship (comma-separated: "egypt,brazil"; "none" disables).
+	// Postings scoped to them skip the rerank geo cap. jobscrapper reads the
+	// same CANDIDATE_HOME_REGIONS variable for its ingest gate.
+	CandidateHomeRegions string
+
 	// Google OAuth (optional). When client ID/secret are empty, the Google
 	// sign-in button degrades to a "not configured" message.
 	GoogleClientID     string
@@ -87,7 +93,7 @@ func NewServer(config *Config, logger *log.Logger) (*Server, error) {
 	// Create services
 	authService := services.NewAuthService(config.JwtSecret, queries)
 
-	rerankService := services.NewRerankService(queries, config.ParserURL, config.CandidateConstraints)
+	rerankService := services.NewRerankService(queries, config.ParserURL, config.CandidateConstraints, config.CandidateHomeRegions)
 
 	var scrapeService *services.ScrapeService
 	if config.ScraperTopic != "" {
@@ -189,7 +195,7 @@ func (s *Server) Start(ctx context.Context) error {
 
 		embeddingSvc := services.NewEmbeddingService(s.producer, queries)
 
-		rerankSvc := services.NewRerankService(queries, s.config.ParserURL, s.config.CandidateConstraints)
+		rerankSvc := services.NewRerankService(queries, s.config.ParserURL, s.config.CandidateConstraints, s.config.CandidateHomeRegions)
 
 		schedular.StartSchedular(queries, embeddingSvc, rerankSvc, ctx)
 	}
