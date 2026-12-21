@@ -47,6 +47,20 @@ func NewRouter(h *handlers.Handler, authMiddleware *middleware.AuthMiddleware) *
 	protected("GET /api/v1/evaluations/{cvId}/{jobId}/cv", h.GetEvaluationTailoredCv)
 	protected("POST /api/v1/evaluations/{cvId}/{jobId}/tailor", h.RequestTailoredCv)
 
+	// GitHub brag documents (the jobbridge worker does the GitHub and model calls)
+	protected("GET /api/v1/github", h.GetGithubConnection)
+	protected("POST /api/v1/github/connect", h.ConnectGithub)
+	protected("DELETE /api/v1/github", h.DisconnectGithub)
+	protected("GET /api/v1/github/repos", h.ListGithubRepos)
+	protected("POST /api/v1/github/repos/refresh", h.RefreshGithubRepos)
+	protected("PUT /api/v1/github/repos/selection", h.SetGithubRepoSelection)
+	protected("POST /api/v1/github/sync", h.SyncGithub)
+	protected("GET /api/v1/brag", h.ListBragDocuments)
+	protected("POST /api/v1/brag/generate", h.GenerateBragDocuments)
+	protected("GET /api/v1/brag/{id}", h.GetBragDocument)
+	protected("PUT /api/v1/brag/{id}", h.UpdateBragDocument)
+	protected("DELETE /api/v1/brag/{id}", h.DeleteBragDocument)
+
 	// Auto-apply queue
 	protected("POST /api/v1/applications", h.QueueApplications)
 	protected("GET /api/v1/applications", h.ListApplications)

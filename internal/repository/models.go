@@ -25,6 +25,20 @@ type Application struct {
 	TailoredCvPath       pgtype.Text
 }
 
+type BragDocument struct {
+	ID          int64
+	UserID      int64
+	Scope       string
+	ScopeKind   string
+	CvCompany   pgtype.Text
+	Status      string
+	Markdown    pgtype.Text
+	Stats       []byte
+	Error       pgtype.Text
+	RequestedAt pgtype.Timestamptz
+	GeneratedAt pgtype.Timestamptz
+}
+
 type CvAnalysis struct {
 	ID             int64
 	OriginalName   string
@@ -76,6 +90,57 @@ type FormNavigation struct {
 	Host      string
 	Nav       []byte
 	UpdatedAt pgtype.Timestamptz
+}
+
+type GithubConnection struct {
+	UserID              int64
+	Status              string
+	IncludePrivate      bool
+	UserCode            pgtype.Text
+	VerificationUri     pgtype.Text
+	CodeExpiresAt       pgtype.Timestamptz
+	PollIntervalSeconds pgtype.Int4
+	DeviceCodeEncrypted pgtype.Text
+	TokenEncrypted      pgtype.Text
+	GithubLogin         pgtype.Text
+	Scopes              pgtype.Text
+	Error               pgtype.Text
+	ReposStatus         string
+	ReposError          pgtype.Text
+	ReposListedAt       pgtype.Timestamptz
+	SyncStatus          string
+	SyncError           pgtype.Text
+	SyncedAt            pgtype.Timestamptz
+	RequestedAt         pgtype.Timestamptz
+	ConnectedAt         pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type GithubContribution struct {
+	ID         int64
+	RepoID     int64
+	Kind       string
+	Ref        string
+	Title      string
+	Body       pgtype.Text
+	Url        string
+	HappenedAt pgtype.Timestamptz
+}
+
+type GithubRepo struct {
+	ID           int64
+	UserID       int64
+	FullName     string
+	Owner        string
+	OwnerType    string
+	IsPrivate    bool
+	IsFork       bool
+	Description  pgtype.Text
+	CommitCount  pgtype.Int4
+	LastCommitAt pgtype.Timestamptz
+	Selected     bool
+	SyncedAt     pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
 }
 
 type Job struct {
