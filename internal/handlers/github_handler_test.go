@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -71,5 +72,34 @@ func TestBragScopes(t *testing.T) {
 
 	if got := bragScopes(available, []string{"not-selected"}); len(got) != 0 {
 		t.Fatalf("an unknown scope must queue nothing, got %v", got)
+	}
+}
+
+func TestParseBragUpdate(t *testing.T) {
+	both, err := parseBragUpdate(strings.NewReader(`{"cv_company":"  Acme Inc  ","use_as_project":false}`))
+	if err != nil {
+		t.Fatalf("both fields: unexpected error %v", err)
+	}
+	if both.CvCompany == nil || *both.CvCompany != "Acme Inc" {
+		t.Errorf("cv_company should be trimmed, got %v", both.CvCompany)
+	}
+	if both.UseAsProject == nil || *both.UseAsProject {
+		t.Errorf("use_as_project should be false, got %v", both.UseAsProject)
+	}
+
+	onlySwitch, err := parseBragUpdate(strings.NewReader(`{"use_as_project":true}`))
+	if err != nil || onlySwitch.CvCompany != nil || onlySwitch.UseAsProject == nil || !*onlySwitch.UseAsProject {
+		t.Errorf("only the switch: got %+v, err %v", onlySwitch, err)
+	}
+
+	cleared, err := parseBragUpdate(strings.NewReader(`{"cv_company":""}`))
+	if err != nil || cleared.CvCompany == nil || *cleared.CvCompany != "" || cleared.UseAsProject != nil {
+		t.Errorf("an empty cv_company clears the name and leaves the switch alone: got %+v, err %v", cleared, err)
+	}
+
+	for _, body := range []string{`{}`, `{"other":1}`, `not json`, ``} {
+		if _, err := parseBragUpdate(strings.NewReader(body)); err == nil {
+			t.Errorf("body %q should be refused", body)
+		}
 	}
 }

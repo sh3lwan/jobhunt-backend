@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -266,16 +267,17 @@ func (h *Handler) ListBragDocuments(w http.ResponseWriter, r *http.Request) {
 	docs := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		docs = append(docs, map[string]any{
-			"id":           row.ID,
-			"scope":        row.Scope,
-			"scope_kind":   row.ScopeKind,
-			"cv_company":   textOrEmpty(row.CvCompany),
-			"status":       row.Status,
-			"stats":        rawJSONOrNil(row.Stats),
-			"error":        textOrEmpty(row.Error),
-			"requested_at": timeOrNil(row.RequestedAt),
-			"generated_at": timeOrNil(row.GeneratedAt),
-			"has_markdown": row.HasMarkdown,
+			"id":             row.ID,
+			"scope":          row.Scope,
+			"scope_kind":     row.ScopeKind,
+			"cv_company":     textOrEmpty(row.CvCompany),
+			"use_as_project": row.UseAsProject,
+			"status":         row.Status,
+			"stats":          rawJSONOrNil(row.Stats),
+			"error":          textOrEmpty(row.Error),
+			"requested_at":   timeOrNil(row.RequestedAt),
+			"generated_at":   timeOrNil(row.GeneratedAt),
+			"has_markdown":   row.HasMarkdown,
 		})
 	}
 	utils.RespondJSON(w, http.StatusOK, map[string]any{"documents": docs})
@@ -362,21 +364,48 @@ func (h *Handler) GetBragDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	utils.RespondJSON(w, http.StatusOK, map[string]any{
-		"id":           doc.ID,
-		"scope":        doc.Scope,
-		"scope_kind":   doc.ScopeKind,
-		"cv_company":   textOrEmpty(doc.CvCompany),
-		"status":       doc.Status,
-		"markdown":     textOrEmpty(doc.Markdown),
-		"stats":        rawJSONOrNil(doc.Stats),
-		"error":        textOrEmpty(doc.Error),
-		"requested_at": timeOrNil(doc.RequestedAt),
-		"generated_at": timeOrNil(doc.GeneratedAt),
+		"id":             doc.ID,
+		"scope":          doc.Scope,
+		"scope_kind":     doc.ScopeKind,
+		"cv_company":     textOrEmpty(doc.CvCompany),
+		"use_as_project": doc.UseAsProject,
+		"status":         doc.Status,
+		"markdown":       textOrEmpty(doc.Markdown),
+		"stats":          rawJSONOrNil(doc.Stats),
+		"error":          textOrEmpty(doc.Error),
+		"requested_at":   timeOrNil(doc.RequestedAt),
+		"generated_at":   timeOrNil(doc.GeneratedAt),
 	})
 }
 
-// UpdateBragDocument sets which company on the CV the document belongs to.
-// An empty cv_company clears it.
+// bragUpdate is what the dashboard may change on a brag document.
+type bragUpdate struct {
+	// CvCompany is the employer or project on the CV the document belongs to; empty clears it.
+	CvCompany *string `json:"cv_company"`
+	// UseAsProject says whether a personal repository's document may become a
+	// Projects entry on tailored CVs.
+	UseAsProject *bool `json:"use_as_project"`
+}
+
+// parseBragUpdate reads the request body. At least one field must be present.
+func parseBragUpdate(body io.Reader) (bragUpdate, error) {
+	var update bragUpdate
+	if err := json.NewDecoder(body).Decode(&update); err != nil {
+		return update, errors.New("the request body is not valid JSON")
+	}
+	if update.CvCompany == nil && update.UseAsProject == nil {
+		return update, errors.New("send cv_company (empty clears it), use_as_project, or both")
+	}
+	if update.CvCompany != nil {
+		trimmed := strings.TrimSpace(*update.CvCompany)
+		update.CvCompany = &trimmed
+	}
+	return update, nil
+}
+
+// UpdateBragDocument sets the employer or project on the CV the document
+// belongs to, and whether a personal repository's document may be offered as a
+// project on tailored CVs.
 func (h *Handler) UpdateBragDocument(w http.ResponseWriter, r *http.Request) {
 	userID, ok := githubUserID(w, r)
 	if !ok {
@@ -386,27 +415,45 @@ func (h *Handler) UpdateBragDocument(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		CvCompany *string `json:"cv_company"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.CvCompany == nil {
-		utils.RespondJSON(w, http.StatusBadRequest, map[string]string{"error": "cv_company is required (empty clears it)"})
-		return
-	}
-	rows, err := h.queries.SetBragDocumentCompany(r.Context(), repository.SetBragDocumentCompanyParams{
-		CvCompany: strings.TrimSpace(*body.CvCompany),
-		ID:        id,
-		UserID:    userID,
-	})
+	update, err := parseBragUpdate(r.Body)
 	if err != nil {
-		utils.RespondJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save the company"})
+		utils.RespondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if rows == 0 {
-		utils.RespondJSON(w, http.StatusNotFound, map[string]string{"error": "brag document not found"})
-		return
+	saved := map[string]any{}
+	if update.CvCompany != nil {
+		rows, err := h.queries.SetBragDocumentCompany(r.Context(), repository.SetBragDocumentCompanyParams{
+			CvCompany: *update.CvCompany,
+			ID:        id,
+			UserID:    userID,
+		})
+		if err != nil {
+			utils.RespondJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save the company"})
+			return
+		}
+		if rows == 0 {
+			utils.RespondJSON(w, http.StatusNotFound, map[string]string{"error": "brag document not found"})
+			return
+		}
+		saved["cv_company"] = *update.CvCompany
 	}
-	utils.RespondJSON(w, http.StatusOK, map[string]any{"cv_company": strings.TrimSpace(*body.CvCompany)})
+	if update.UseAsProject != nil {
+		rows, err := h.queries.SetBragDocumentUseAsProject(r.Context(), repository.SetBragDocumentUseAsProjectParams{
+			UseAsProject: *update.UseAsProject,
+			ID:           id,
+			UserID:       userID,
+		})
+		if err != nil {
+			utils.RespondJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save the project setting"})
+			return
+		}
+		if rows == 0 {
+			utils.RespondJSON(w, http.StatusNotFound, map[string]string{"error": "brag document not found"})
+			return
+		}
+		saved["use_as_project"] = *update.UseAsProject
+	}
+	utils.RespondJSON(w, http.StatusOK, saved)
 }
 
 // DeleteBragDocument removes one brag document.

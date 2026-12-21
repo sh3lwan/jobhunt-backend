@@ -66,20 +66,26 @@ SET status = 'requested', error = NULL, requested_at = now()
 WHERE brag_documents.status NOT IN ('requested', 'running');
 
 -- name: ListBragDocuments :many
-SELECT id, scope, scope_kind, cv_company, status, stats, error, requested_at, generated_at,
+SELECT id, scope, scope_kind, cv_company, use_as_project, status, stats, error, requested_at, generated_at,
        (markdown IS NOT NULL)::boolean AS has_markdown
 FROM brag_documents
 WHERE user_id = $1
 ORDER BY scope;
 
 -- name: GetBragDocument :one
-SELECT id, scope, scope_kind, cv_company, status, markdown, stats, error, requested_at, generated_at
+SELECT id, scope, scope_kind, cv_company, use_as_project, status, markdown, stats, error, requested_at, generated_at
 FROM brag_documents
 WHERE id = $1 AND user_id = $2;
 
 -- name: SetBragDocumentCompany :execrows
 UPDATE brag_documents
 SET cv_company = NULLIF(sqlc.arg(cv_company)::text, '')
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
+
+-- Whether a personal repository's document may become a Projects entry on tailored CVs.
+-- name: SetBragDocumentUseAsProject :execrows
+UPDATE brag_documents
+SET use_as_project = sqlc.arg(use_as_project)
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 
 -- name: DeleteBragDocument :execrows

@@ -51,7 +51,7 @@ func (q *Queries) DeleteGithubRepos(ctx context.Context, userID int64) error {
 }
 
 const getBragDocument = `-- name: GetBragDocument :one
-SELECT id, scope, scope_kind, cv_company, status, markdown, stats, error, requested_at, generated_at
+SELECT id, scope, scope_kind, cv_company, use_as_project, status, markdown, stats, error, requested_at, generated_at
 FROM brag_documents
 WHERE id = $1 AND user_id = $2
 `
@@ -62,16 +62,17 @@ type GetBragDocumentParams struct {
 }
 
 type GetBragDocumentRow struct {
-	ID          int64
-	Scope       string
-	ScopeKind   string
-	CvCompany   pgtype.Text
-	Status      string
-	Markdown    pgtype.Text
-	Stats       []byte
-	Error       pgtype.Text
-	RequestedAt pgtype.Timestamptz
-	GeneratedAt pgtype.Timestamptz
+	ID           int64
+	Scope        string
+	ScopeKind    string
+	CvCompany    pgtype.Text
+	UseAsProject bool
+	Status       string
+	Markdown     pgtype.Text
+	Stats        []byte
+	Error        pgtype.Text
+	RequestedAt  pgtype.Timestamptz
+	GeneratedAt  pgtype.Timestamptz
 }
 
 func (q *Queries) GetBragDocument(ctx context.Context, arg GetBragDocumentParams) (GetBragDocumentRow, error) {
@@ -82,6 +83,7 @@ func (q *Queries) GetBragDocument(ctx context.Context, arg GetBragDocumentParams
 		&i.Scope,
 		&i.ScopeKind,
 		&i.CvCompany,
+		&i.UseAsProject,
 		&i.Status,
 		&i.Markdown,
 		&i.Stats,
@@ -148,7 +150,7 @@ func (q *Queries) GetGithubConnection(ctx context.Context, userID int64) (GetGit
 }
 
 const listBragDocuments = `-- name: ListBragDocuments :many
-SELECT id, scope, scope_kind, cv_company, status, stats, error, requested_at, generated_at,
+SELECT id, scope, scope_kind, cv_company, use_as_project, status, stats, error, requested_at, generated_at,
        (markdown IS NOT NULL)::boolean AS has_markdown
 FROM brag_documents
 WHERE user_id = $1
@@ -156,16 +158,17 @@ ORDER BY scope
 `
 
 type ListBragDocumentsRow struct {
-	ID          int64
-	Scope       string
-	ScopeKind   string
-	CvCompany   pgtype.Text
-	Status      string
-	Stats       []byte
-	Error       pgtype.Text
-	RequestedAt pgtype.Timestamptz
-	GeneratedAt pgtype.Timestamptz
-	HasMarkdown bool
+	ID           int64
+	Scope        string
+	ScopeKind    string
+	CvCompany    pgtype.Text
+	UseAsProject bool
+	Status       string
+	Stats        []byte
+	Error        pgtype.Text
+	RequestedAt  pgtype.Timestamptz
+	GeneratedAt  pgtype.Timestamptz
+	HasMarkdown  bool
 }
 
 func (q *Queries) ListBragDocuments(ctx context.Context, userID int64) ([]ListBragDocumentsRow, error) {
@@ -182,6 +185,7 @@ func (q *Queries) ListBragDocuments(ctx context.Context, userID int64) ([]ListBr
 			&i.Scope,
 			&i.ScopeKind,
 			&i.CvCompany,
+			&i.UseAsProject,
 			&i.Status,
 			&i.Stats,
 			&i.Error,
@@ -375,6 +379,27 @@ type SetBragDocumentCompanyParams struct {
 
 func (q *Queries) SetBragDocumentCompany(ctx context.Context, arg SetBragDocumentCompanyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setBragDocumentCompany, arg.CvCompany, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setBragDocumentUseAsProject = `-- name: SetBragDocumentUseAsProject :execrows
+UPDATE brag_documents
+SET use_as_project = $1
+WHERE id = $2 AND user_id = $3
+`
+
+type SetBragDocumentUseAsProjectParams struct {
+	UseAsProject bool
+	ID           int64
+	UserID       int64
+}
+
+// Whether a personal repository's document may become a Projects entry on tailored CVs.
+func (q *Queries) SetBragDocumentUseAsProject(ctx context.Context, arg SetBragDocumentUseAsProjectParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setBragDocumentUseAsProject, arg.UseAsProject, arg.ID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}

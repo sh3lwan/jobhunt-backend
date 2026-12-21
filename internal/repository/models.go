@@ -26,17 +26,18 @@ type Application struct {
 }
 
 type BragDocument struct {
-	ID          int64
-	UserID      int64
-	Scope       string
-	ScopeKind   string
-	CvCompany   pgtype.Text
-	Status      string
-	Markdown    pgtype.Text
-	Stats       []byte
-	Error       pgtype.Text
-	RequestedAt pgtype.Timestamptz
-	GeneratedAt pgtype.Timestamptz
+	ID           int64
+	UserID       int64
+	Scope        string
+	ScopeKind    string
+	CvCompany    pgtype.Text
+	Status       string
+	Markdown     pgtype.Text
+	Stats        []byte
+	Error        pgtype.Text
+	RequestedAt  pgtype.Timestamptz
+	GeneratedAt  pgtype.Timestamptz
+	UseAsProject bool
 }
 
 type CvAnalysis struct {
