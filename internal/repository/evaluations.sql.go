@@ -84,3 +84,26 @@ func (q *Queries) RequestJobEvaluation(ctx context.Context, arg RequestJobEvalua
 	}
 	return result.RowsAffected(), nil
 }
+
+const requestTailoredCv = `-- name: RequestTailoredCv :execrows
+UPDATE job_evaluations
+SET status = 'requested', requested_at = now(), error = NULL,
+    machine_summary = jsonb_set(COALESCE(machine_summary, '{}'::jsonb), '{tailor_force}', 'true'::jsonb)
+WHERE cv_id = $1 AND job_id = $2 AND status IN ('done', 'failed')
+`
+
+type RequestTailoredCvParams struct {
+	CvID  int64
+	JobID int32
+}
+
+// Ask jobbridge to write the tailored CV for an evaluated job even though the
+// job is flagged as a mismatch (or to write it again). The request rides in
+// machine_summary so no schema change is needed; the worker clears it.
+func (q *Queries) RequestTailoredCv(ctx context.Context, arg RequestTailoredCvParams) (int64, error) {
+	result, err := q.db.Exec(ctx, requestTailoredCv, arg.CvID, arg.JobID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

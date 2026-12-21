@@ -217,6 +217,12 @@ func (s *DBJobService) ListMatchedJobs(ctx context.Context, filter MatchedJobsFi
 				job.EvalHardStops = stops
 			}
 		}
+		if raw, ok := row.EvalAtsWarnings.([]byte); ok && len(raw) > 0 {
+			var warnings []map[string]string
+			if err := json.Unmarshal(raw, &warnings); err == nil && len(warnings) > 0 {
+				job.EvalAtsWarnings = warnings
+			}
+		}
 
 		jobs = append(jobs, job)
 	}

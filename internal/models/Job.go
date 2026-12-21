@@ -22,6 +22,7 @@ type MatchedJob struct {
 	EvalDecision      string   `json:"eval_decision,omitempty"`        // Apply | Consider | Research first | Skip
 	EvalStatus        string   `json:"eval_status,omitempty"`          // requested | running | done | failed
 	EvalHardStops     any      `json:"eval_hard_stops,omitempty"`      // blocking gaps from the Machine Summary
+	EvalAtsWarnings   any      `json:"eval_ats_warnings,omitempty"`    // [{code, message}] when the job does not match the CV
 	EvalTailoredCvURL string   `json:"eval_tailored_cv,omitempty"`     // non-empty when a tailored CV PDF exists
 	GeoRestriction    string   `json:"geo_restriction,omitempty"`      // scrape-time detected location restriction label
 	GeoSponsorship    *bool    `json:"geo_sponsorship,omitempty"`      // true offered / false refused / absent unknown

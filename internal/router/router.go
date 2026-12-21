@@ -45,6 +45,7 @@ func NewRouter(h *handlers.Handler, authMiddleware *middleware.AuthMiddleware) *
 	protected("POST /api/v1/evaluations", h.RequestEvaluations)
 	protected("GET /api/v1/evaluations/{cvId}/{jobId}", h.GetEvaluation)
 	protected("GET /api/v1/evaluations/{cvId}/{jobId}/cv", h.GetEvaluationTailoredCv)
+	protected("POST /api/v1/evaluations/{cvId}/{jobId}/tailor", h.RequestTailoredCv)
 
 	// Auto-apply queue
 	protected("POST /api/v1/applications", h.QueueApplications)

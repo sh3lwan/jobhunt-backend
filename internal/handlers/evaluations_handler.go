@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/sh3lwan/jobhunter/internal/repository"
 	"github.com/sh3lwan/jobhunter/pkg/utils"
@@ -107,7 +109,58 @@ func (h *Handler) GetEvaluation(w http.ResponseWriter, r *http.Request) {
 	utils.RespondJSON(w, http.StatusOK, resp)
 }
 
-// GetEvaluationTailoredCv streams the tailored CV PDF generated for this pair.
+// RequestTailoredCv asks jobbridge to write the tailored CV for an already
+// evaluated job even though it is flagged as a mismatch, or to write it again.
+func (h *Handler) RequestTailoredCv(w http.ResponseWriter, r *http.Request) {
+	if _, err := utils.GetUserFromContext(r.Context()); err != nil {
+		utils.RespondJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
+		return
+	}
+
+	cvID, err1 := strconv.ParseInt(r.PathValue("cvId"), 10, 64)
+	jobID, err2 := strconv.ParseInt(r.PathValue("jobId"), 10, 32)
+	if err1 != nil || err2 != nil {
+		utils.RespondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cv or job id"})
+		return
+	}
+
+	rows, err := h.queries.RequestTailoredCv(r.Context(), repository.RequestTailoredCvParams{
+		CvID:  cvID,
+		JobID: int32(jobID),
+	})
+	if err != nil {
+		utils.RespondJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not queue the tailored CV"})
+		return
+	}
+	if rows == 0 {
+		// No row, or one that is still requested/running.
+		utils.RespondJSON(w, http.StatusConflict, map[string]string{"error": "no finished evaluation for this cv/job"})
+		return
+	}
+
+	utils.RespondJSON(w, http.StatusAccepted, map[string]any{
+		"requested": rows,
+		"message":   "Tailored CV queued — jobbridge will write it shortly.",
+	})
+}
+
+// tailoredCvFile maps the stored PDF path and the requested format to the file
+// to serve. jobbridge writes the DOCX next to the PDF under the same name.
+func tailoredCvFile(pdfPath, format string) (path, contentType, disposition string, ok bool) {
+	switch strings.ToLower(format) {
+	case "", "pdf":
+		return pdfPath, "application/pdf", "inline; filename=tailored-cv.pdf", true
+	case "docx":
+		docx := strings.TrimSuffix(pdfPath, filepath.Ext(pdfPath)) + ".docx"
+		return docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+			"attachment; filename=tailored-cv.docx", true
+	default:
+		return "", "", "", false
+	}
+}
+
+// GetEvaluationTailoredCv streams the tailored CV generated for this pair:
+// the PDF by default, the Word file with ?format=docx.
 func (h *Handler) GetEvaluationTailoredCv(w http.ResponseWriter, r *http.Request) {
 	if _, err := utils.GetUserFromContext(r.Context()); err != nil {
 		utils.RespondJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
@@ -130,14 +183,20 @@ func (h *Handler) GetEvaluationTailoredCv(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	pdf, err := os.ReadFile(eval.TailoredCvPath.String)
+	path, contentType, disposition, ok := tailoredCvFile(eval.TailoredCvPath.String, r.URL.Query().Get("format"))
+	if !ok {
+		utils.RespondJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be pdf or docx"})
+		return
+	}
+
+	file, err := os.ReadFile(path)
 	if err != nil {
 		utils.RespondJSON(w, http.StatusNotFound, map[string]string{"error": "tailored CV file not readable"})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", "inline; filename=tailored-cv.pdf")
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", disposition)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(pdf)
+	_, _ = w.Write(file)
 }

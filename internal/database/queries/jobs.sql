@@ -141,6 +141,7 @@ SELECT
   ev.final_decision AS eval_decision,
   ev.status         AS eval_status,
   ev.machine_summary->'hard_stops' AS eval_hard_stops,
+  ev.machine_summary->'ats'->'warnings' AS eval_ats_warnings,
   ev.tailored_cv_path AS eval_tailored_cv_path
 FROM jobs AS j
 LEFT JOIN cv_job_matches AS m ON m.job_id = j.id AND m.cv_id = sqlc.arg(cv_id)
